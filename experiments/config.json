@@ -1,0 +1,88 @@
+{
+  "seed": 42,
+  "split_seed": 42,
+  "validation_fraction": 0.1,
+  "batch_size": 32,
+  "pretrain_steps": 1536,
+  "pretrain_lr": 5e-05,
+  "warmup_lr": 3e-05,
+  "model_steps": 3,
+  "adapter_steps": 9,
+  "tp_weight": 10.0,
+  "weight_decay": 0.01,
+  "generation": {
+    "num_beams": 3,
+    "max_new_tokens": 96,
+    "repetition_penalty": 3.0,
+    "do_sample": false
+  },
+  "warmup_steps": 192,
+  "stages": [
+    {
+      "name": "own",
+      "cycles": 32,
+      "model_lr": 1e-05,
+      "adapter_lr": 0.001,
+      "ref_share": 0.0,
+      "clean": false,
+      "copy_bonus": 0.0
+    },
+    {
+      "name": "mix_s96",
+      "cycles": 32,
+      "model_lr": 5e-06,
+      "adapter_lr": 0.0003,
+      "ref_share": 0.25,
+      "clean": false,
+      "copy_bonus": 0.0
+    },
+    {
+      "name": "cleanCopy_s192",
+      "cycles": 64,
+      "model_lr": 5e-06,
+      "adapter_lr": 0.0003,
+      "ref_share": 0.25,
+      "clean": true,
+      "copy_bonus": 1.0
+    }
+  ],
+  "final_generation": {
+    "num_beams": 6,
+    "repetition_penalty": 2.0
+  },
+  "candidates": 2,
+  "models": {
+    "rut5": [
+      "ai-forever/ruT5-base",
+      "e7529ab6ad41978ed21a532aa25da58d5f01338b"
+    ],
+    "sta": [
+      "s-nlp/russian_toxicity_classifier",
+      "0694e1f99efc08e73479e5c6f06c7bbe393aca89"
+    ],
+    "sim": [
+      "cointegrated/LaBSE-en-ru",
+      "cf0714e606d4af551e14ad69a7929cd6b0da7f7e"
+    ],
+    "fl": [
+      "s-nlp/rubert-base-corruption-detector",
+      "27965caf27a4897bd0df76128dc8707ca7e212a7"
+    ],
+    "tiny": [
+      "cointegrated/rubert-tiny-toxicity",
+      "5d37eff844868e243467e4c38898bad46c271af2"
+    ]
+  },
+  "selection": {
+    "max_drop": 0.01,
+    "max_low_sim_rise": 0.01,
+    "bootstrap_samples": 10000
+  },
+  "sha256": {
+    "data/input/train.tsv": "ab31fc826941f0742f4f94743e7ca56a6da41ffeb82b88cad68ae8d6a3e4da7e",
+    "data/input/dev.tsv": "002601c4f1a7c4ebf4752ca8494effc560581d48be45dc2283236fe74f1c43ae",
+    "data/output/posttrain_ganstyle_sum.txt": "e8e1fa93fabc7459c9bba98111616c7cbbc4b85d7d877ba024094cbdc954a56b",
+    "experiments/validation.csv": "3fee8f41b4df9005797b85a82501744a7431cd4d998d64c3a8126c4da27a17bf",
+    "experiments/dev.tsv": "6e82f6e88ef9ae55f90027a9fbbd77c557c2df0c32c839bf55419faf5e0d244d"
+  }
+}

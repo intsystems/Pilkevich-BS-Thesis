@@ -2,3 +2,5 @@
 *.pyc
 __pycache__
 .run
+/clean-copy-run/
+/.venv/

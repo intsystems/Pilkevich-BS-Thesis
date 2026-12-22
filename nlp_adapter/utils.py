@@ -23,14 +23,15 @@ def turn_on_grad(model):
 def load_model(
         model_name=None,
         model_class=AutoModelForSequenceClassification,
-        use_cuda=True
+        use_cuda=True,
+        revision="main",
 ):
     if model_name is None:
         raise ValueError('model_name should be provided')
-    model = model_class.from_pretrained(model_name)
+    model = model_class.from_pretrained(model_name, revision=revision)
     if torch.cuda.is_available() and use_cuda:
         model.cuda()
-    tokenizer = AutoTokenizer.from_pretrained(model_name)
+    tokenizer = AutoTokenizer.from_pretrained(model_name, revision=revision)
 
     return model, tokenizer
 

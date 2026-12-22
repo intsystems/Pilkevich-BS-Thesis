@@ -1,7 +1,6 @@
 """Replay the three training stages of the selected single-generator method."""
 
 import argparse
-import csv
 from itertools import islice
 import json
 from pathlib import Path
@@ -10,22 +9,18 @@ import random
 import torch
 import torch.nn.functional as F
 from torch.nn.utils.rnn import pad_sequence
-from transformers import (
-    AutoModelForSequenceClassification,
-    AutoTokenizer,
-    T5ForConditionalGeneration,
-)
+from transformers import T5ForConditionalGeneration
 
-from experiments.verify import load_config
+from experiments import load_config, read_tsv
+from nlp_adapter.evaluation.metrics import classifier_logits
 from nlp_adapter.train.model import LinearAdapter
 from nlp_adapter.train.own_prefix import generator_loss, hypotheses, proxy
+from nlp_adapter.utils import load_model
 
 
 def split_data(config):
-    with open("data/input/train.tsv", encoding="utf-8", newline="") as f:
-        rows = list(csv.DictReader(f, delimiter="\t"))
-    with open("data/input/dev.tsv", encoding="utf-8", newline="") as f:
-        dev = [r["toxic_comment"] for r in csv.DictReader(f, delimiter="\t")]
+    rows = read_tsv("data/input/train.tsv")
+    dev = [r["toxic_comment"] for r in read_tsv("data/input/dev.tsv")]
     sources = sorted({row["toxic_comment"] for row in rows})
     if set(sources).intersection(dev):
         raise ValueError("train/dev source overlap")
@@ -63,44 +58,31 @@ def run(cfg, output, device):
     gpu = device == "cuda"
     torch.manual_seed(seed)
     base, revision = cfg["models"]["rut5"]
-    tokenizer = AutoTokenizer.from_pretrained(base, revision=revision, use_fast=True)
-    model = T5ForConditionalGeneration.from_pretrained(base, revision=revision).to(
-        device
+    model, tokenizer = load_model(
+        base, T5ForConditionalGeneration, use_cuda=gpu, revision=revision
     )
     name, revision = cfg["models"]["sta"]
-    teacher_tok = AutoTokenizer.from_pretrained(name, revision=revision)
-    teacher = AutoModelForSequenceClassification.from_pretrained(
-        name, revision=revision
-    ).to(device)
+    teacher, teacher_tok = load_model(name, use_cuda=gpu, revision=revision)
     teacher.eval().requires_grad_(False)
     if not tokenizer.is_fast or tokenizer.pad_token_id != 0:
         raise ValueError("Expected the fast ruT5 tokenizer with padding ID 0")
     if teacher.config.id2label[1] != "toxic":
         raise ValueError("Unexpected toxicity labels")
 
-    @torch.no_grad()
     def classify(texts):
-        scores = []
-        for i in range(0, len(texts), bs):
-            inputs = teacher_tok(
-                texts[i : i + bs],
-                return_tensors="pt",
-                padding=True,
-                truncation=True,
-                max_length=512,
-            ).to(device)
-            scores.append(teacher(**inputs).logits.float().log_softmax(-1))
-        return torch.cat(scores)
+        logits = classifier_logits(teacher, teacher_tok, texts, batch_size=bs)
+        return logits.float().log_softmax(-1)
 
     unique = list(dict.fromkeys(t for pair in train for t in pair))
     tokens = dict(
         zip(unique, map(torch.tensor, tokenizer(unique).input_ids), strict=True)
     )
     text_ids = {text: i for i, text in enumerate(unique)}
-    neutral = classify(unique)[[text_ids[y] for _, y in train], 0].exp()
+    neutral = classify(unique)[[text_ids[ref] for _, ref in train], 0].exp()
+    pairs = [(tokens[src], tokens[ref]) for src, ref in train]
 
     def batch(indices):
-        x, y = zip(*[(tokens[train[i][0]], tokens[train[i][1]]) for i in indices])
+        x, y = zip(*(pairs[i] for i in indices))
         src = pad_sequence(x, batch_first=True, padding_value=0).to(device)
         labels = pad_sequence(y, batch_first=True, padding_value=-100).to(device)
         return dict(
@@ -173,12 +155,12 @@ def run(cfg, output, device):
         for cycle in range(stage["cycles"]):
             model.requires_grad_(True)
             adapter.eval().requires_grad_(False)
-            for _ in range(cfg["model_steps"]):
-                update(next(stream), opt, "model")
+            for idx in islice(stream, cfg["model_steps"]):
+                update(idx, opt, "model")
             model.eval().requires_grad_(False)
             adapter.train().requires_grad_(True)
-            for _ in range(cfg["adapter_steps"]):
-                update(next(stream), adapt, "adapter")
+            for idx in islice(stream, cfg["adapter_steps"]):
+                update(idx, adapt, "adapter")
             print(stage["name"], cycle + 1, "/", stage["cycles"], flush=True)
         completed += stage["cycles"]
         del opt, adapt

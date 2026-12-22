@@ -1,6 +1,6 @@
 import torch
 import numpy as np
-from tqdm.auto import tqdm, trange
+from tqdm.auto import trange
 
 
 def prepare_target_label(model, target_label):
@@ -15,22 +15,23 @@ def prepare_target_label(model, target_label):
     return target_label
 
 
-def classify_texts(model, tokenizer, texts, second_texts=None, target_label=None, batch_size=32, verbose=False):
-    target_label = prepare_target_label(model, target_label)
+@torch.no_grad()
+def classifier_logits(model, tokenizer, texts, second_texts=None, batch_size=32, verbose=False):
     res = []
-    if verbose:
-        tq = trange
-    else:
-        tq = range
+    tq = trange if verbose else range
     for i in tq(0, len(texts), batch_size):
         inputs = [texts[i:i+batch_size]]
         if second_texts is not None:
             inputs.append(second_texts[i:i+batch_size])
         inputs = tokenizer(*inputs, return_tensors='pt', padding=True, truncation=True, max_length=512).to(model.device)
-        with torch.no_grad():
-            preds = torch.softmax(model(**inputs).logits, -1)[:, target_label].cpu().numpy()
-        res.append(preds)
-    return np.concatenate(res)
+        res.append(model(**inputs).logits)
+    return torch.cat(res)
+
+
+def classify_texts(model, tokenizer, texts, second_texts=None, target_label=None, batch_size=32, verbose=False):
+    target_label = prepare_target_label(model, target_label)
+    logits = classifier_logits(model, tokenizer, texts, second_texts, batch_size, verbose)
+    return logits.softmax(-1)[:, target_label].cpu().numpy()
 
 
 def evaluate_style(
@@ -198,7 +199,8 @@ def evaluate_style_transfer(
         rewritten_texts,
         target_label=style_target_label, batch_size=batch_size, verbose=verbose
     )
-    if verbose: print('Meaning evaluation')
+    if verbose:
+        print('Meaning evaluation')
     similarity = evaluate_cosine_similarity(
         meaning_model,
         meaning_tokenizer,
@@ -206,7 +208,8 @@ def evaluate_style_transfer(
         rewritten_texts,
         batch_size=batch_size, verbose=verbose
     )
-    if verbose: print('Fluency evaluation')
+    if verbose:
+        print('Fluency evaluation')
     fluency = evaluate_cola_relative(
         cola_model,
         cola_tokenizer,

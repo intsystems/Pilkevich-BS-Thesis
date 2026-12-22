@@ -5,22 +5,21 @@ import csv
 import json
 from pathlib import Path
 
-import numpy as np
 import torch
-from transformers import AutoModel, AutoModelForSequenceClassification, AutoTokenizer
+from transformers import AutoModel, AutoModelForSequenceClassification
 
-from experiments.verify import ORIGINAL, HERE, compare, load_config
+from experiments import HERE, ORIGINAL, load_config, read_tsv
+from experiments.verify import compare
 from nlp_adapter.evaluation import metrics
+from nlp_adapter.utils import load_model
 
 
 @torch.inference_mode()
 def rescore(cfg, run, output):
-    with open("data/input/dev.tsv", encoding="utf-8", newline="") as f:
-        source = [r["toxic_comment"] for r in csv.DictReader(f, delimiter="\t")]
+    source = [r["toxic_comment"] for r in read_tsv("data/input/dev.tsv")]
     texts = {"archive": ORIGINAL.read_text(encoding="utf-8").splitlines()}
     if run is None:
-        with (HERE / "dev.tsv").open(encoding="utf-8", newline="") as f:
-            saved = list(csv.DictReader(f, delimiter="\t"))
+        saved = read_tsv(HERE / "dev.tsv")
         for key in ("mix", "clean_copy"):
             texts[key] = [r[key + "_text"] for r in saved]
     else:
@@ -28,23 +27,25 @@ def rescore(cfg, run, output):
             texts[key] = json.loads(
                 (run / folder / "dev.json").read_text(encoding="utf-8")
             )
-    rows = [dict(id=i + 1) for i in range(len(source))]
+    columns = {"id": range(1, len(source) + 1)}
     for key, answers in texts.items():
-        if len(answers) != len(source) or not all(isinstance(s, str) for s in answers):
+        if (
+            not isinstance(answers, list)
+            or len(answers) != len(source)
+            or not all(isinstance(s, str) for s in answers)
+        ):
             raise ValueError(f"{key}: expected one string per dev source")
         if key != "archive":
-            for row, answer in zip(rows, answers, strict=True):
-                row[key + "_text"] = answer
+            columns[key + "_text"] = answers
 
-    for metric in ("sta", "sim", "fl", "tiny"):
-        name, revision = cfg["models"][metric]
-        tokenizer = AutoTokenizer.from_pretrained(name, revision=revision)
+    for metric in ("STA", "sim", "fl", "tiny"):
+        name, revision = cfg["models"][metric.lower()]
         cls = AutoModel if metric == "sim" else AutoModelForSequenceClassification
-        model = cls.from_pretrained(name, revision=revision).eval()
+        model, tokenizer = load_model(name, cls, use_cuda=False, revision=revision)
+        if metric == "STA" and model.config.id2label[1] != "toxic":
+            raise ValueError("Unexpected toxicity labels")
         for key, answers in texts.items():
-            if metric == "sta":
-                if model.config.id2label[1] != "toxic":
-                    raise ValueError("Unexpected toxicity labels")
+            if metric == "STA":
                 values = metrics.evaluate_style(
                     model, tokenizer, answers, target_label=0
                 )
@@ -57,27 +58,14 @@ def rescore(cfg, run, output):
                     model, tokenizer, source, answers
                 )
             else:
-                parts = []
-                for i in range(0, len(answers), 32):
-                    data = tokenizer(
-                        answers[i : i + 32],
-                        return_tensors="pt",
-                        padding=True,
-                        truncation=True,
-                        max_length=512,
-                    )
-                    parts.append(model(**data).logits.sigmoid()[:, 0].numpy())
-                values = np.concatenate(parts)
-            column = "STA" if metric == "sta" else metric
-            for row, value in zip(rows, values, strict=True):
-                row[f"{key}_{column}"] = float(value)
+                logits = metrics.classifier_logits(model, tokenizer, answers)
+                values = logits[:, 0].sigmoid()
+            columns[f"{key}_{metric}"] = values.tolist()
         del model
     with output.open("x", encoding="utf-8", newline="") as f:
-        writer = csv.DictWriter(
-            f, fieldnames=rows[0], delimiter="\t", lineterminator="\n"
-        )
-        writer.writeheader()
-        writer.writerows(rows)
+        writer = csv.writer(f, delimiter="\t", lineterminator="\n")
+        writer.writerow(columns)
+        writer.writerows(zip(*columns.values(), strict=True))
 
 
 if __name__ == "__main__":

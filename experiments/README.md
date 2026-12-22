@@ -10,11 +10,10 @@
 
 ## Как проверить результат
 
-Выполняйте команды из корня репозитория в отдельном окружении Python 3.11. Для проверки по сохранённым ответам достаточно трёх пакетов.
+Выполните команду из корня репозитория. [uv](../README.md#запуск-с-uv) создаст окружение по [uv.lock](../uv.lock). Для проверки сохранённых результатов PyTorch и веса моделей не нужны.
 
 ```bash
-python -m pip install numpy==1.26.4 nltk==3.9.2 sacrebleu==2.5.1
-python -m experiments.verify
+uv run --locked python -m experiments.verify
 ```
 
 Скрипт сверяет SHA-256 файлов из [конфигурации](config.json), повторяет отбор по [валидационной таблице](validation.csv) и пересчитывает метрики на dev. В [dev.tsv](dev.tsv) номер `id` отсчитывается от единицы в порядке [входных строк](../data/input/dev.tsv) без заголовка. Для каждого примера сохранены два новых ответа и оценки четырёх моделей для всех трёх вариантов. Тексты могут содержать грубую лексику.
@@ -54,19 +53,18 @@ python -m experiments.verify
 
 ## Повторное обучение и пересчёт оценок
 
-Для тестов нужны полные зависимости. Тесты используют локальные миниатюрные T5 и BERT. Команда `score` загружает четыре модели по ревизиям из конфигурации и заново оценивает сохранённые ответы на CPU.
+Группа `ml` добавляет PyTorch и Transformers. Тесты используют локальные миниатюрные T5 и BERT. Команда `score` загружает четыре модели по ревизиям из конфигурации и заново оценивает сохранённые ответы на CPU.
 
 ```bash
-python -m pip install -r experiments/requirements.txt
-python -m unittest discover -s tests -v
-python -m experiments.score --output fresh.tsv
+uv run --locked --group ml python -m unittest discover -s tests -v
+uv run --locked --group ml python -m experiments.score --output fresh.tsv
 ```
 
 Для обучения нужна одна видимая CUDA-карта с BF16. [Скрипт](train.py) повторяет путь от базовой ruT5 до выбранных весов. Полный поиск 137 вариантов представлен сохранённой таблицей. Каталог запуска и файлы оценок должны быть новыми.
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python -m experiments.train --output clean-copy-run
-python -m experiments.score --run clean-copy-run --output clean-copy-run/scores.tsv
+CUDA_VISIBLE_DEVICES=0 uv run --locked --group ml python -m experiments.train
+uv run --locked --group ml python -m experiments.score --run clean-copy-run --output clean-copy-run/scores.tsv
 ```
 
 В каталоге запуска сохраняются конфигурация и две папки `mix_s96` и `cleanCopy_s192`. В каждой лежат генератор, токенизатор, адаптер, параметры декодирования и ответы для validation и dev. Веса исходного запуска в репозиторий не входят. При смене оборудования и точности возможны отличия от сохранённых ответов.

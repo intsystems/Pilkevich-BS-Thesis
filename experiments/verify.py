@@ -1,25 +1,14 @@
 """Recompute both dev metrics and paired intervals from the archived answers, without a GPU."""
 
 import csv
-import hashlib
-import json
-from pathlib import Path
 
 import numpy as np
-from nltk.translate.chrf_score import sentence_chrf
+from nltk.translate.chrf_score import corpus_chrf
 from sacrebleu.metrics import CHRF
 
-HERE = Path(__file__).parent
-ORIGINAL = Path("data/output/posttrain_ganstyle_sum.txt")
+from experiments import HERE, ORIGINAL, load_config, read_tsv
+
 GUARDS = ("STA", "chrF1", "sim", "fl", "tiny")
-
-
-def load_config():
-    cfg = json.loads((HERE / "config.json").read_text())
-    for path, digest in cfg["sha256"].items():
-        if hashlib.sha256(Path(path).read_bytes()).hexdigest() != digest:
-            raise ValueError(f"Digest mismatch: {path}")
-    return cfg
 
 
 def violations(row, base, policy):
@@ -41,12 +30,12 @@ def select(cfg):
         row = {k: float(r[k]) for k in GUARDS}
         row.update(empty=int(r["empty"]), low_sim=int(r["low_sim_count"]) / int(r["n"]))
         metrics[r["name"]] = row
-    valid = {
-        name: r
+    valid = [
+        name
         for name, r in metrics.items()
         if not violations(r, metrics["mix_s96"], cfg["selection"])
-    }
-    winner = max(valid, key=lambda key: valid[key]["STA"] * valid[key]["chrF1"])
+    ]
+    winner = max(valid, key=lambda key: metrics[key]["STA"] * metrics[key]["chrF1"])
     return winner, len(valid), len(rows)
 
 
@@ -73,30 +62,21 @@ def scores(texts, values, refs, counts):
         empty=sum(not s.strip() for s in texts),
     )
     # Preserve the 2022 NLTK call's concatenation of references for this column only.
-    old = np.mean(
-        [sentence_chrf(ref, text) for ref, text in zip(refs, texts, strict=True)]
-    )
-    result["legacy_product"] = result["STA"] * old
-    draws = (
-        counts
-        @ sta
-        / len(texts)
-        * np.array(
-            [metric._compute_score_from_stats(x).score / 100 for x in counts @ stats]
-        )
-    )
-    return result, draws
+    result["legacy_product"] = result["STA"] * corpus_chrf(refs, texts)
+    sampled_sta = counts @ sta / len(texts)
+    sampled_chrf = [
+        metric._compute_score_from_stats(x).score / 100 for x in counts @ stats
+    ]
+    return result, sampled_sta * sampled_chrf
 
 
 def compare(cfg, path):
-    with open("data/input/dev.tsv", newline="", encoding="utf-8") as f:
-        refs = [
-            [r[f"neutral_comment{i}"] for i in (1, 2, 3)]
-            for r in csv.DictReader(f, delimiter="\t")
-        ]
+    refs = [
+        [r[f"neutral_comment{i}"] for i in (1, 2, 3)]
+        for r in read_tsv("data/input/dev.tsv")
+    ]
     original = ORIGINAL.read_text(encoding="utf-8").splitlines()
-    with path.open(newline="", encoding="utf-8") as f:
-        rows = list(csv.DictReader(f, delimiter="\t"))
+    rows = read_tsv(path)
     n = len(refs)
     if [int(r["id"]) for r in rows] != list(range(1, n + 1)):
         raise ValueError("Missing or reordered dev IDs")
